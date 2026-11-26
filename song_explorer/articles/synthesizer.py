@@ -13,16 +13,16 @@ from .producers import resolve_producers_and_collaborators
 from ..config import CACHE_DIR
 
 
-def _make_cache_key(artist: str, song: str) -> str:
+def _make_cache_key(artist: str, song: str, album: Optional[str] = None) -> str:
     """Generates a safe filesystem filename for caching."""
-    slug = f"{artist}_{song}".lower()
+    slug = f"{artist}_{song}_{album}".lower() if album and album.strip() else f"{artist}_{song}".lower()
     return re.sub(r"[^a-z0-9_-]+", "_", slug).strip("_")
 
 
 def cache_dossier(dossier: SongDossier) -> Path:
     """Saves a compiled SongDossier to JSON in the cache directory."""
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    key = _make_cache_key(dossier.song.artist, dossier.song.title)
+    key = _make_cache_key(dossier.song.artist, dossier.song.title, dossier.song.album)
     file_path = CACHE_DIR / f"{key}.json"
 
     # Serialize studio sanctuary
@@ -95,12 +95,20 @@ def cache_dossier(dossier: SongDossier) -> Path:
     return file_path
 
 
-def load_cached_dossier(artist: str, song: str) -> Optional[SongDossier]:
+def load_cached_dossier(artist: str, song: str, album: Optional[str] = None) -> Optional[SongDossier]:
     """Loads a previously cached SongDossier if present with backward compatibility."""
-    key = _make_cache_key(artist, song)
-    file_path = CACHE_DIR / f"{key}.json"
+    candidate_paths = []
+    if album and album.strip():
+        candidate_paths.append(CACHE_DIR / f"{_make_cache_key(artist, song, album)}.json")
+    candidate_paths.append(CACHE_DIR / f"{_make_cache_key(artist, song)}.json")
 
-    if not file_path.exists():
+    file_path = None
+    for p in candidate_paths:
+        if p.exists():
+            file_path = p
+            break
+
+    if not file_path:
         return None
 
     try:
@@ -108,6 +116,10 @@ def load_cached_dossier(artist: str, song: str) -> Optional[SongDossier]:
             data = json.load(f)
 
         s_data = data.get("song", {})
+        if album and album.strip() and file_path == candidate_paths[-1] and len(candidate_paths) > 1:
+            cached_alb = (s_data.get("album") or "").strip().lower()
+            if cached_alb != album.strip().lower():
+                return None
         song_obj = Song(
             title=s_data.get("title", song),
             artist=s_data.get("artist", artist),

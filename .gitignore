@@ -14,5 +14,6 @@ data/*.m4a
 data/cache/*.json
 
 # IDE / System
+.vscode/
 .DS_Store
 .gemini/

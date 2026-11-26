@@ -19,7 +19,11 @@ from .articles.synthesizer import (
     load_cached_dossier,
     _make_cache_key,
 )
-from .metadata.musicbrainz import resolve_track_and_album, get_album_discography_context
+from .metadata.musicbrainz import (
+    find_candidate_albums,
+    resolve_track_and_album,
+    get_album_discography_context,
+)
 from .chat import build_system_context, query_llm_response
 
 app = FastAPI(title="Deep Song Explorer API", version="1.0.0")
@@ -38,20 +42,32 @@ WEB_DIR = Path(__file__).parent / "web"
 class ChatRequest(BaseModel):
     artist: str
     song: str
+    album: Optional[str] = None
     prompt: str
     history: List[Dict[str, str]] = []
 
 
-def _load_cached_json(artist: str, song: str) -> Optional[Dict[str, Any]]:
+def _load_cached_json(artist: str, song: str, album: Optional[str] = None) -> Optional[Dict[str, Any]]:
     """Loads raw cached JSON directly for high-speed serialization."""
-    key = _make_cache_key(artist, song)
-    cache_file = CACHE_DIR / f"{key}.json"
-    if cache_file.exists():
-        try:
-            with open(cache_file, "r", encoding="utf-8") as f:
-                return json.load(f)
-        except Exception:
-            return None
+    candidate_keys = []
+    if album and album.strip():
+        candidate_keys.append(_make_cache_key(artist, song, album))
+    candidate_keys.append(_make_cache_key(artist, song))
+
+    for idx, key in enumerate(candidate_keys):
+        cache_file = CACHE_DIR / f"{key}.json"
+        if cache_file.exists():
+            try:
+                with open(cache_file, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                # If user explicitly asked for an album and we hit the legacy fallback file, verify album matches
+                if album and album.strip() and idx == len(candidate_keys) - 1 and len(candidate_keys) > 1:
+                    cached_alb = (data.get("song", {}).get("album") or "").strip().lower()
+                    if cached_alb != album.strip().lower():
+                        continue
+                return data
+            except Exception:
+                continue
     return None
 
 
@@ -87,36 +103,53 @@ def get_history():
     return {"items": history}
 
 
+@app.get("/api/albums")
+def get_albums(
+    song: str = Query(..., description="Song title"),
+    artist: str = Query(..., description="Artist name"),
+):
+    """Returns candidate albums containing the given song by the artist."""
+    song = song.strip()
+    artist = artist.strip()
+    if not song or not artist:
+        raise HTTPException(status_code=400, detail="Song and artist are required")
+
+    albums = find_candidate_albums(artist, song)
+    return {"albums": albums}
+
+
 @app.get("/api/dossier")
 def get_dossier(
     artist: str = Query(..., description="Artist name"),
     song: str = Query(..., description="Song title"),
+    album: Optional[str] = Query(None, description="Optional target album title"),
     refresh: bool = Query(False, description="Bypass cache and synthesize fresh"),
 ):
     """Fetches a Song Dossier from cache or runs dual-tier synthesis."""
     artist = artist.strip()
     song = song.strip()
+    selected_album = album.strip() if album and album.strip() else None
     if not artist or not song:
         raise HTTPException(status_code=400, detail="Artist and song are required")
 
     # 1. Check cache first if not refreshing
     if not refresh:
-        cached_data = _load_cached_json(artist, song)
+        cached_data = _load_cached_json(artist, song, selected_album)
         if cached_data:
             return {"dossier": cached_data, "source": "cache"}
 
     # 2. Canonical resolution via MusicBrainz
-    mb_info = resolve_track_and_album(artist, song)
+    mb_info = resolve_track_and_album(artist, song, preferred_album=selected_album)
     canonical_song = mb_info["canonical_song"] if mb_info else song
     canonical_artist = mb_info["canonical_artist"] if mb_info else artist
-    album_name = mb_info["album"] if mb_info else None
+    album_name = selected_album or (mb_info["album"] if mb_info else None)
     year = mb_info["year"] if mb_info else None
     artist_id = mb_info["artist_id"] if mb_info else ""
     original_query = song if (mb_info and mb_info.get("is_corrected")) else None
 
-    # Check cache again under canonical name
+    # Check cache again under canonical name + resolved album
     if not refresh:
-        cached_data = _load_cached_json(canonical_artist, canonical_song)
+        cached_data = _load_cached_json(canonical_artist, canonical_song, album_name)
         if cached_data:
             return {"dossier": cached_data, "source": "cache"}
 
@@ -157,7 +190,7 @@ def get_dossier(
     )
 
     # Re-load from saved cache file
-    cached_data = _load_cached_json(canonical_artist, canonical_song)
+    cached_data = _load_cached_json(canonical_artist, canonical_song, album_name)
     if not cached_data:
         raise HTTPException(status_code=500, detail="Failed to synthesize dossier")
 
@@ -169,17 +202,22 @@ def chat(req: ChatRequest):
     """Interactive AI chat endpoint grounded in the song's dossier."""
     artist = req.artist.strip()
     song = req.song.strip()
+    album = req.album.strip() if req.album and req.album.strip() else None
     prompt = req.prompt.strip()
 
     if not prompt:
         raise HTTPException(status_code=400, detail="Prompt is required")
 
-    dossier_obj = load_cached_dossier(artist, song)
+    dossier_obj = load_cached_dossier(artist, song, album)
     if not dossier_obj:
         # Try resolving canonical
-        mb_info = resolve_track_and_album(artist, song)
+        mb_info = resolve_track_and_album(artist, song, preferred_album=album)
         if mb_info:
-            dossier_obj = load_cached_dossier(mb_info["canonical_artist"], mb_info["canonical_song"])
+            dossier_obj = load_cached_dossier(
+                mb_info["canonical_artist"],
+                mb_info["canonical_song"],
+                album or mb_info.get("album"),
+            )
 
     if not dossier_obj:
         raise HTTPException(status_code=404, detail="Dossier not found for this song. Please load it first.")
@@ -204,6 +242,16 @@ def get_service_worker():
 @app.get("/icon.svg")
 def get_icon():
     return FileResponse(WEB_DIR / "icon.svg", media_type="image/svg+xml")
+
+
+@app.get("/style.css")
+def get_style():
+    return FileResponse(WEB_DIR / "style.css", media_type="text/css")
+
+
+@app.get("/app.js")
+def get_app_js():
+    return FileResponse(WEB_DIR / "app.js", media_type="application/javascript")
 
 
 if WEB_DIR.exists():

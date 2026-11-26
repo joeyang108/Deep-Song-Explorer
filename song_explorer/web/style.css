@@ -208,7 +208,7 @@ body {
   letter-spacing: 0.05em;
 }
 
-.input-field input, .chat-form input {
+.input-field input, .input-field select, .chat-form input {
   width: 100%;
   background: rgba(2, 6, 23, 0.7);
   border: 1px solid var(--border-subtle);
@@ -221,12 +221,64 @@ body {
   transition: all 0.2s ease;
 }
 
-.input-field input:focus, .chat-form input:focus {
+.input-field input:focus, .input-field select:focus, .chat-form input:focus {
   border-color: var(--accent-gold);
   box-shadow: 0 0 0 2px var(--accent-gold-glow);
 }
 
+.album-select-row.hidden {
+  display: none;
+}
+
+.album-select-hint {
+  font-size: 0.82rem;
+  color: var(--accent-gold);
+  margin-top: 6px;
+  font-weight: 500;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.album-select-hint.hidden {
+  display: none;
+}
+
+.album-select.album-highlight {
+  border-color: var(--accent-gold);
+  box-shadow: 0 0 0 3px var(--accent-gold-glow);
+}
+
+.search-actions-row {
+  display: flex;
+  gap: 10px;
+}
+
+.secondary-btn {
+  flex: 1;
+  background: rgba(6, 182, 212, 0.14);
+  color: var(--accent-cyan);
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 0.92rem;
+  padding: 12px 14px;
+  border: 1px solid rgba(6, 182, 212, 0.4);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  transition: all 0.2s ease;
+}
+
+.secondary-btn:hover, .secondary-btn:active {
+  background: rgba(6, 182, 212, 0.24);
+  border-color: var(--accent-cyan);
+}
+
 .primary-btn {
+  flex: 1.4;
   background: linear-gradient(135deg, var(--accent-gold) 0%, #d97706 100%);
   color: #000;
   font-family: var(--font-display);

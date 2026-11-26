@@ -51,11 +51,37 @@ function initTabNavigation() {
 /* =====================================================================
    SEARCH & HISTORY DRAWER
    ===================================================================== */
+let albumsLoadedForQuery = '';
+let selectedAlbumConfirmed = false;
+const clientAlbumsCache = new Map();
+
 function initSearchDrawer() {
   const toggleBtn = document.getElementById('search-toggle-btn');
   const drawer = document.getElementById('search-drawer');
   const searchForm = document.getElementById('search-form');
   const refreshBtn = document.getElementById('refresh-dossier-btn');
+  const findAlbumsBtn = document.getElementById('find-albums-btn');
+  const songInput = document.getElementById('song-input');
+  const artistInput = document.getElementById('artist-input');
+  const albumRow = document.getElementById('album-select-row');
+  const albumSelect = document.getElementById('album-select');
+  const albumHint = document.getElementById('album-select-hint');
+
+  const resetAlbumSelector = () => {
+    albumsLoadedForQuery = '';
+    selectedAlbumConfirmed = false;
+    albumSelect.innerHTML = '';
+    albumRow.classList.add('hidden');
+    if (albumHint) albumHint.classList.add('hidden');
+    albumSelect.classList.remove('album-highlight');
+  };
+
+  songInput.addEventListener('input', resetAlbumSelector);
+  artistInput.addEventListener('input', resetAlbumSelector);
+  albumSelect.addEventListener('change', () => {
+    selectedAlbumConfirmed = true;
+    albumSelect.classList.remove('album-highlight');
+  });
 
   toggleBtn.addEventListener('click', () => {
     drawer.classList.toggle('collapsed');
@@ -66,19 +92,292 @@ function initSearchDrawer() {
       alert('Please select or search a song first.');
       return;
     }
-    fetchDossier(currentDossier.song.artist, currentDossier.song.title, true);
+    fetchDossier(
+      currentDossier.song.artist,
+      currentDossier.song.title,
+      true,
+      currentDossier.song.album || ''
+    );
   });
 
-  searchForm.addEventListener('submit', (e) => {
+  if (findAlbumsBtn) {
+    findAlbumsBtn.addEventListener('click', async () => {
+      const song = songInput.value.trim();
+      const artist = artistInput.value.trim();
+      if (!song || !artist) {
+        alert('Please enter both Song Name and Artist Name first.');
+        return;
+      }
+      const albums = await loadCandidateAlbums(song, artist);
+      if (albums && albums.length > 0) {
+        if (albumHint) albumHint.classList.remove('hidden');
+        albumSelect.classList.add('album-highlight');
+        albumSelect.focus();
+        selectedAlbumConfirmed = true;
+      }
+    });
+  }
+
+  searchForm.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const artist = document.getElementById('artist-input').value.trim();
-    const song = document.getElementById('song-input').value.trim();
+    const song = songInput.value.trim();
+    const artist = artistInput.value.trim();
 
-    if (!artist || !song) return;
+    if (!song || !artist) return;
 
-    fetchDossier(artist, song, false);
+    const queryKey = `${song.toLowerCase()}::${artist.toLowerCase()}`;
+
+    // Prompt user always to pick/confirm right album:
+    // If albums haven't been loaded or confirmed yet for this song+artist, pause & prompt
+    if (albumsLoadedForQuery !== queryKey || !selectedAlbumConfirmed) {
+      const albums = await loadCandidateAlbums(song, artist);
+      if (albums && albums.length > 0) {
+        if (albumHint) albumHint.classList.remove('hidden');
+        albumSelect.classList.add('album-highlight');
+        albumSelect.focus();
+        selectedAlbumConfirmed = true;
+        return;
+      }
+    }
+
+    const selectedAlbum = albumSelect.value || '';
+    fetchDossier(artist, song, false, selectedAlbum);
     drawer.classList.add('collapsed');
   });
+}
+
+function cleanAlbumTitle(title) {
+  return title
+    .replace(/\s*\((?:deluxe|anniversary|expanded|remastered|bonus|special|collector'?s?|edition|version|\d+th)[^)]*\)/gi, '')
+    .replace(/\s*-\s*(?:deluxe|anniversary|expanded|remastered|bonus|edition|version|\d+th).*/gi, '')
+    .replace(/\s*\[[^\]]*\]/g, '')
+    .trim();
+}
+
+async function fetchCandidateAlbumsDirect(song, artist) {
+  const cleanSong = song.trim();
+  const cleanArtist = artist.trim();
+  const albumsByNorm = {};
+
+  // 1. Query iTunes Official Store Catalog (free, high quality, official albums prioritized)
+  try {
+    const term = `${cleanSong} ${cleanArtist}`;
+    const itunesUrl = `https://itunes.apple.com/search?term=${encodeURIComponent(term)}&entity=song&limit=50`;
+    const res = await fetch(itunesUrl);
+    if (res.ok) {
+      const data = await res.json();
+      for (const item of (data.results || [])) {
+        const itemArtist = (item.artistName || '').trim();
+        const itemTrack = (item.trackName || '').trim();
+        const itemCollection = (item.collectionName || '').trim();
+
+        // Exact or strong artist match, skip tributes/karaoke/various artists
+        if (
+          !itemArtist.toLowerCase().includes(cleanArtist.toLowerCase()) &&
+          !cleanArtist.toLowerCase().includes(itemArtist.toLowerCase())
+        ) {
+          continue;
+        }
+
+        const normSong = cleanSong.toLowerCase().replace(/[^a-z0-9]+/g, '');
+        const normTrack = itemTrack.toLowerCase().replace(/[^a-z0-9]+/g, '');
+        if (!normTrack.includes(normSong) && !normSong.includes(normTrack)) {
+          continue;
+        }
+
+        if (/tribute|karaoke|originally performed|instrumental|cover/i.test(itemTrack) ||
+          /tribute|karaoke|various artists/i.test(itemCollection)) {
+          continue;
+        }
+
+        // Clean album name & determine type
+        const displayAlbum = cleanAlbumTitle(itemCollection);
+        if (!displayAlbum) continue;
+        const normKey = displayAlbum.toLowerCase().replace(/[^a-z0-9]+/g, '');
+        if (!normKey) continue;
+
+        let typeLabel = 'Studio Album';
+        let priority = 1;
+        if (/live/i.test(itemCollection) || /live/i.test(itemTrack)) {
+          typeLabel = 'Live Album';
+          priority = 3;
+        } else if (/greatest hits|best of|anthology|collection/i.test(itemCollection)) {
+          typeLabel = 'Compilation';
+          priority = 4;
+        } else if (/- EP|\bEP\b/i.test(itemCollection)) {
+          typeLabel = 'EP';
+          priority = 5;
+        } else if (/- Single|\bSingle\b/i.test(itemCollection)) {
+          // Skip singles if looking for album versions
+          continue;
+        }
+
+        const dateStr = item.releaseDate || '';
+        const m = dateStr.match(/\b(\d{4})\b/);
+        const year = m ? parseInt(m[1], 10) : null;
+
+        const candidate = {
+          album: displayAlbum,
+          year,
+          type: typeLabel,
+          priority,
+          artist: itemArtist,
+          song: itemTrack,
+        };
+
+        const existing = albumsByNorm[normKey];
+        if (!existing) {
+          albumsByNorm[normKey] = candidate;
+        } else {
+          // Keep the earliest release year and higher priority
+          if (candidate.priority < existing.priority) {
+            albumsByNorm[normKey] = candidate;
+          } else if (candidate.priority === existing.priority && candidate.year && existing.year && candidate.year < existing.year) {
+            existing.year = candidate.year;
+          }
+        }
+      }
+    }
+  } catch (err) {
+    console.warn('iTunes album search fallback error:', err);
+  }
+
+  // 2. Query MusicBrainz with strict status:official and primarytype:album
+  try {
+    const mbQuery = `recording:"${cleanSong}" AND artist:"${cleanArtist}" AND status:official AND primarytype:album`;
+    const mbUrl = `https://musicbrainz.org/ws/2/recording/?query=${encodeURIComponent(mbQuery)}&fmt=json&limit=25`;
+    const mbRes = await fetch(mbUrl, { headers: { Accept: 'application/json' } });
+    if (mbRes.ok) {
+      const mbData = await mbRes.json();
+      for (const rec of (mbData.recordings || [])) {
+        const credits = rec['artist-credit'] || [];
+        const artistName = credits[0]?.name || cleanArtist;
+        if (
+          !artistName.toLowerCase().includes(cleanArtist.toLowerCase()) &&
+          !cleanArtist.toLowerCase().includes(artistName.toLowerCase())
+        ) {
+          continue;
+        }
+        for (const rel of (rec.releases || [])) {
+          if (rel.status !== 'Official') continue;
+          const rg = rel['release-group'] || {};
+          if (rg['primary-type'] !== 'Album') continue;
+          const sTypes = rg['secondary-types'] || [];
+          if (sTypes.includes('Live')) continue; // Skip live bootlegs/recordings
+
+          const albTitle = cleanAlbumTitle(rel.title || '');
+          if (!albTitle) continue;
+          const normKey = albTitle.toLowerCase().replace(/[^a-z0-9]+/g, '');
+          if (!normKey) continue;
+
+          const dateStr = rel.date || '';
+          const m = dateStr.match(/\b(\d{4})\b/);
+          const year = m ? parseInt(m[1], 10) : null;
+
+          if (!albumsByNorm[normKey]) {
+            albumsByNorm[normKey] = {
+              album: albTitle,
+              year,
+              type: 'Studio Album',
+              priority: 1,
+              artist: artistName,
+              song: rec.title || cleanSong,
+            };
+          } else if (year && (!albumsByNorm[normKey].year || year < albumsByNorm[normKey].year)) {
+            albumsByNorm[normKey].year = year;
+          }
+        }
+      }
+    }
+  } catch (err) {
+    console.warn('MusicBrainz official album lookup error:', err);
+  }
+
+  const results = Object.values(albumsByNorm);
+  results.sort((a, b) => {
+    if (a.priority !== b.priority) return a.priority - b.priority;
+    const ya = a.year || 9999;
+    const yb = b.year || 9999;
+    if (ya !== yb) return ya - yb;
+    return a.album.localeCompare(b.album);
+  });
+
+  return results;
+}
+
+async function loadCandidateAlbums(song, artist) {
+  const findAlbumsBtn = document.getElementById('find-albums-btn');
+  const albumRow = document.getElementById('album-select-row');
+  const albumSelect = document.getElementById('album-select');
+  const queryKey = `${song.toLowerCase()}::${artist.toLowerCase()}`;
+
+  if (clientAlbumsCache.has(queryKey)) {
+    const cachedAlbums = clientAlbumsCache.get(queryKey);
+    renderAlbumOptions(cachedAlbums, song, artist);
+    albumsLoadedForQuery = queryKey;
+    albumRow.classList.remove('hidden');
+    return cachedAlbums;
+  }
+
+  const originalBtnText = findAlbumsBtn ? findAlbumsBtn.innerHTML : '';
+  if (findAlbumsBtn) {
+    findAlbumsBtn.disabled = true;
+    findAlbumsBtn.innerHTML = '<span>Scanning Albums...</span>';
+  }
+
+  try {
+    let albums = [];
+    if (window.location.protocol === 'file:') {
+      albums = await fetchCandidateAlbumsDirect(song, artist);
+    } else {
+      try {
+        const url = `/api/albums?song=${encodeURIComponent(song)}&artist=${encodeURIComponent(artist)}`;
+        const res = await fetch(url);
+        const data = await res.json();
+        albums = data.albums || [];
+      } catch (_apiErr) {
+        albums = await fetchCandidateAlbumsDirect(song, artist);
+      }
+    }
+
+    clientAlbumsCache.set(queryKey, albums);
+    renderAlbumOptions(albums, song, artist);
+    albumsLoadedForQuery = queryKey;
+    albumRow.classList.remove('hidden');
+    return albums;
+  } catch (err) {
+    console.error('Error fetching candidate albums:', err);
+    return [];
+  } finally {
+    if (findAlbumsBtn) {
+      findAlbumsBtn.disabled = false;
+      findAlbumsBtn.innerHTML = originalBtnText;
+    }
+  }
+}
+
+function renderAlbumOptions(albums, song, artist) {
+  const albumSelect = document.getElementById('album-select');
+  albumSelect.innerHTML = '';
+
+  if (!albums || albums.length === 0) {
+    const opt = document.createElement('option');
+    opt.value = '';
+    opt.textContent = 'Auto-detect Album (No exact MusicBrainz releases found)';
+    albumSelect.appendChild(opt);
+  } else {
+    albums.forEach((item) => {
+      const opt = document.createElement('option');
+      opt.value = item.album;
+      opt.dataset.year = item.year || '';
+      opt.dataset.artist = item.artist || artist;
+      opt.dataset.song = item.song || song;
+      const yearStr = item.year ? ` (${item.year})` : '';
+      const typeStr = item.type ? ` • ${item.type}` : '';
+      opt.textContent = `${item.album}${yearStr}${typeStr}`;
+      albumSelect.appendChild(opt);
+    });
+  }
 }
 
 /* =====================================================================
@@ -105,12 +404,13 @@ async function loadHistoryChips() {
       const chip = document.createElement('button');
       chip.className = 'chip-btn';
       chip.type = 'button';
+      const albumBadge = item.album ? ` <span style="opacity:0.65;font-size:0.72rem;">(${escapeHtml(item.album)})</span>` : '';
       chip.innerHTML = `
-        <span class="chip-artist">${escapeHtml(item.artist)}</span>
         <span>${escapeHtml(item.title)}</span>
+        <span class="chip-artist">${escapeHtml(item.artist)}</span>${albumBadge}
       `;
       chip.addEventListener('click', () => {
-        fetchDossier(item.artist, item.title, false);
+        fetchDossier(item.artist, item.title, false, item.album || '');
         document.getElementById('search-drawer').classList.add('collapsed');
       });
       container.appendChild(chip);
@@ -118,7 +418,7 @@ async function loadHistoryChips() {
 
     // Auto-load the first/most recent item if no song is loaded yet
     if (!currentDossier && items.length > 0) {
-      fetchDossier(items[0].artist, items[0].title, false);
+      fetchDossier(items[0].artist, items[0].title, false, items[0].album || '');
     }
   } catch (err) {
     console.error('Error loading history:', err);
@@ -129,11 +429,52 @@ async function loadHistoryChips() {
 /* =====================================================================
    FETCH & RENDER DOSSIER
    ===================================================================== */
-async function fetchDossier(artist, song, refresh = false) {
-  showLoading(true, `Digging into "${song}" by ${artist}...`);
+async function fetchDossier(artist, song, refresh = false, album = '') {
+  const albumNote = album ? ` on "${album}"` : '';
+  showLoading(true, `Digging into "${song}" by ${artist}${albumNote}...`);
+
+  if (window.location.protocol === 'file:') {
+    const albumSelect = document.getElementById('album-select');
+    const selectedOpt = albumSelect && albumSelect.selectedOptions ? albumSelect.selectedOptions[0] : null;
+    const resolvedSong = (selectedOpt && selectedOpt.dataset.song) || song;
+    const resolvedArtist = (selectedOpt && selectedOpt.dataset.artist) || artist;
+    const resolvedAlbum = album || (selectedOpt && selectedOpt.value) || 'Selected Album';
+    const resolvedYear = (selectedOpt && selectedOpt.dataset.year) || '—';
+
+    const previewDossier = {
+      song: {
+        title: resolvedSong,
+        artist: resolvedArtist,
+        album: resolvedAlbum,
+        year: resolvedYear,
+      },
+      creative_spark: `Local UI Preview Mode: Ready to synthesize "${resolvedSong}" by ${resolvedArtist} specifically from the album "${resolvedAlbum}" (${resolvedYear}) once deployed to Render.`,
+      trivia: [
+        `Target Album Locked: "${resolvedAlbum}" (${resolvedYear})`,
+      ],
+      articles: [],
+      discography_summary: `Selected Album: ${resolvedAlbum} (${resolvedYear})`,
+      discography_context: [
+        {
+          title: resolvedAlbum,
+          release_date: String(resolvedYear),
+          allmusic_rating: '★★★★★',
+          relationship: '▶ CURRENT',
+          is_current: true,
+        },
+      ],
+    };
+    currentDossier = previewDossier;
+    renderDossier(previewDossier, 'preview');
+    showLoading(false);
+    return;
+  }
 
   try {
-    const url = `/api/dossier?artist=${encodeURIComponent(artist)}&song=${encodeURIComponent(song)}&refresh=${refresh}`;
+    let url = `/api/dossier?artist=${encodeURIComponent(artist)}&song=${encodeURIComponent(song)}&refresh=${refresh}`;
+    if (album) {
+      url += `&album=${encodeURIComponent(album)}`;
+    }
     const res = await fetch(url);
 
     if (!res.ok) {
@@ -144,6 +485,7 @@ async function fetchDossier(artist, song, refresh = false) {
     const json = await res.json();
     currentDossier = json.dossier;
     renderDossier(json.dossier, json.source);
+    loadHistoryChips();
   } catch (err) {
     alert(`Could not load dossier: ${err.message}`);
   } finally {
@@ -249,7 +591,7 @@ function renderDossier(dossier, source = 'cache') {
     (sanctuary.producers || []).forEach((prod) => {
       const item = document.createElement('div');
       item.className = 'producer-item';
-      const relatedWorks = prod.with_queried_artist.length > 0 
+      const relatedWorks = prod.with_queried_artist.length > 0
         ? prod.with_queried_artist.join(', ')
         : (prod.with_related_artists || []).join(', ');
 
@@ -361,6 +703,7 @@ async function sendChatMessage(prompt) {
       body: JSON.stringify({
         artist: currentDossier.song.artist,
         song: currentDossier.song.title,
+        album: currentDossier.song.album || null,
         prompt: prompt,
         history: chatHistory,
       }),
