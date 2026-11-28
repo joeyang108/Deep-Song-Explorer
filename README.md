@@ -21,15 +21,22 @@ graph LR
 - **Studio Sanctuary & Heritage:** Recording facility and location, career narrative why chosen, prior landmark albums, contemporary era peers, and producer pedigree with milestone works.
 - **Gen AI Chat Assistant:** Interactive terminal assistant grounded in the compiled dossier and scraped articles.
 
-### **Phase 2: Lineage & Credits Engine (Inspired by Spotify SongDNA)**
+### **Phase 1.5: Web UI & Mobile PWA (Status: ✅ LIVE)**
+- **Dashboard:** Dark-mode browser dashboard & standalone Mobile PWA powered by FastAPI and modern vanilla JavaScript.
+- **Fast Disambiguation:** Mandatory album picker modal resolving multi-release tracks across studio albums, compilations, and EPs.
+- **Caching Layer:** Sub-second instant cache hits for previously synthesized track dossiers.
+- **1-Click Render Deploy:** Native `render.yaml` blueprint for automatic cloud hosting.
+
+### **Phase 2: Lineage & Credits Engine (Inspired by Spotify SongDNA - Queued)**
 - **Personnel & Credits:** Studio engineers, producers, session musicians, guest features via Discogs / MusicBrainz.
 - **Sample Lineage:** WhoSampled integration tracing direct samples, covers, and who sampled the track.
+- **Visual Lineage Graph:** Interactive tree showing musical family trees / influence chains.
 
-### **Phase 3: Structural & Musical Anatomy**
+### **Phase 3: Structural & Musical Anatomy (Queued)**
 - Musical key, BPM, chord progressions, and arrangement visualizer (Intro / Verse / Chorus / Bridge / Outro).
-- Audio feature extraction and waveform dynamics.
+- Audio feature extraction, time signatures, and lyrical motifs.
 
-### **Phase 4: Interactive Stem Separation & Visualizer (Zenith Tier)**
+### **Phase 4: Interactive Stem Separation & Visualizer (Zenith Tier - Future)**
 - AI stem separation (Vocals, Drums, Bass, Other) powered by local models (e.g., Demucs).
 - Interactive multi-track player with individual stem solo/mute capabilities.
 
@@ -42,29 +49,20 @@ Deep-Song-Explorer/
 ├── GEMINI.md               # Workspace rules & partner philosophy
 ├── README.md               # Project overview & roadmap
 ├── explore                 # Executable CLI launcher script
+├── render.yaml             # Render cloud deployment blueprint
 ├── requirements.txt        # Minimal, zero-bloat dependencies
-├── backlog/
-│   └── backlog.md          # Parked ideas, future phases, and enhancements
+├── ideation/               # Feature briefs & inbox (interoperable with MMA)
+│   └── done/               # Archived / completed feature briefs
 ├── data/
 │   └── cache/              # Instant local cache for compiled dossiers (JSON)
-├── song_explorer/          # Core Python package
-│   ├── __init__.py
-│   ├── config.py           # Settings and search domain presets
+├── song_explorer/          # Core Python package & web app
+│   ├── web/                # Mobile PWA & Web dashboard (HTML, CSS, JS)
+│   ├── server.py           # FastAPI backend & API endpoints
 │   ├── cli.py              # Rich terminal interface & interactive prompt
-│   ├── chat.py             # Phase 1.2: Interactive Gen AI Chat Assistant
+│   ├── chat.py             # Interactive Gen AI Chat Assistant
 │   ├── metadata/           # MusicBrainz resolver & AllMusic ratings
-│   │   ├── __init__.py
-│   │   └── musicbrainz.py
 │   └── articles/           # Article finder, studio heritage & synthesizer
-│       ├── __init__.py
-│       ├── models.py       # Dataclasses: Song, Article, SongDossier, StudioHeritage
-│       ├── search.py       # Dual-Tier search (song deep-dives + album lore)
-│       ├── extractor.py    # Article parsing & quote extractor
-│       ├── studios.py      # Studio Sanctuary & landmark lineage database
-│       ├── producers.py    # Producer pedigree & collaborator resolver
-│       └── synthesizer.py  # Lore synthesizer & cache manager
 └── tests/                  # Automated unit and integration test suite
-    └── test_sprint_a.py    # Phase 1.2 test suite
 ```
 
 ---

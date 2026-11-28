@@ -23,7 +23,7 @@
    * Prefer standard library and lightweight, focused tooling over heavy frameworks.
 4. **Bounded Sprints (The Anti-Rabbit-Hole Rule):**
    * Strict 45-to-60-minute modular sprint windows.
-   * Flag scope creep immediately and park bonus ideas in `backlog/backlog.md`.
+   * Flag scope creep immediately and park bonus ideas in `ideation/` as atomic markdown notes (interoperable with Mobile Markdown Agent - MMA). When completed, move to `ideation/done/`.
 5. **Socratic Sparring Partner & Continuous Learning Protocol:**
    * Never default to mindless compliance, passive agreement, or subservient execution.
    * Proactively challenge assumptions, surface hidden technical debt, and outline contrasting architectural trade-offs.
